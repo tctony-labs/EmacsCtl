@@ -11,7 +11,8 @@
 - Register EmacsCtl as the default opener for configurable file extensions.
   - Route opens into the running Emacs session via `emacsclient`.
   - Focus Emacs before opening a file directly so prompts such as LSP setup are visible.
-  - Optionally run an Elisp expression for files in a Git repository and let it focus the appropriate Emacs window.
+  - Optionally run an Emacs Lisp expression when opening a file and let it focus the appropriate Emacs window. Use `%file` for the absolute path.
+  - Templates that use `%gitdir` run only when the file is inside a Git repository.
 - Native macOS notifications via `emacsctl://notify` URL scheme.
   - Parameters: `title`, `body`, `group`, `actionType`, `actionEval`, `actionDeeplink`.
   - `actionType` defaults to `eval`: clicking evaluates `actionEval`, or focuses Emacs when it is omitted.

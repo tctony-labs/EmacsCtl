@@ -263,43 +263,36 @@ class EmacsControl: NSObject {
         }
     }
 
-    /// Open a local file in Emacs, mirroring the user's `ecp` shell function:
-    /// resolves the enclosing git toplevel, then evaluates
-    /// `(tctony/persp-switch-by-git-dir <dir> :external t :file <abs path>)`.
-    /// Falls back to `emacsclient -n <file>` if not in a git repository, or if
-    /// the daemon is not running, the daemon will be started first.
+    /// Open a local file using the configured Lisp template, passing its path as `%file`.
+    /// Use plain `emacsclient -n` when the template is empty or its required `%gitdir`
+    /// cannot be resolved. Start the daemon first if needed.
     static func openFile(_ path: String, _ succeed: ((Bool) -> Void)? = nil) {
         let absolutePath = (path as NSString).standardizingPath
         Logger.info("openFile: \(absolutePath)")
 
         let openInRunningEmacs: () -> Void = {
-            let gitDir = gitToplevel(forFile: absolutePath)
-            let gitFn = ConfigStore.shared.config.gitOpenFunction?
+            let template = ConfigStore.shared.config.gitOpenFunction?
                 .trimmingCharacters(in: .whitespaces) ?? ""
-
-            let elisp: String
-            if let dir = gitDir, !gitFn.isEmpty {
-                let escapedDir = escapeForElispString(dir)
-                let escapedFile = escapeForElispString(absolutePath)
-                elisp = gitFn
-                    .replacingOccurrences(of: "%gitdir", with: escapedDir)
-                    .replacingOccurrences(of: "%file", with: escapedFile)
-            } else {
-                if gitDir == nil {
-                    Logger.info("file not in a git repo, falling back to plain emacsclient open")
-                } else {
-                    Logger.info("git open function disabled, falling back to plain emacsclient open")
-                }
-                elisp = ""
-            }
+            let needsGitDir = template.contains("%gitdir")
+            let gitDir = needsGitDir ? gitToplevel(forFile: absolutePath) : nil
 
             let args: [String]
-            if elisp.isEmpty {
+            if !template.isEmpty, !needsGitDir || gitDir != nil {
+                let escapedDir = escapeForElispString(gitDir ?? "")
+                let escapedFile = escapeForElispString(absolutePath)
+                let elisp = template
+                    .replacingOccurrences(of: "%gitdir", with: escapedDir)
+                    .replacingOccurrences(of: "%file", with: escapedFile)
+                args = buildEmacsClientArgs(["-n", "--eval", elisp])
+            } else {
+                if template.isEmpty {
+                    Logger.info("no file open template, opening with plain emacsclient")
+                } else {
+                    Logger.info("no Git root for %gitdir, opening with plain emacsclient")
+                }
                 // Focus Emacs before opening the file so LSP prompts are visible.
                 bringEmacsWindowToFront()
                 args = buildEmacsClientArgs(["-n", absolutePath])
-            } else {
-                args = buildEmacsClientArgs(["-n", "--eval", elisp])
             }
 
             runShellCommand(EmacsClient, args) { code, msg in
