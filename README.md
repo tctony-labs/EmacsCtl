@@ -5,7 +5,7 @@
   - Set `serverFile` in the machine-local config to use a TCP server; otherwise
     EmacsCtl uses the traditional Unix socket connection.
 - Activate emacs window with global shortcut.
-  - The shortcut can also run a custom elisp snippet (e.g. to toggle between Emacs and another app) when Emacs is already frontmost.
+  - When a custom elisp snippet (`focusCode`) is configured and a visible GUI frame exists, the shortcut runs it directly (e.g. to toggle between Emacs and another app); otherwise it activates Emacs.
 - Support `org-protocol` scheme so you don't need to create an applescript app to do that.
 - Support edit captured content when using `org-roam-protocol`.
 - Register EmacsCtl as the default opener for configurable file extensions.
