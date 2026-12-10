@@ -107,6 +107,31 @@ class EmacsControl: NSObject {
         }
     }
 
+    private static func configuredFocusCode() -> String? {
+        guard let focusCode = ConfigStore.shared.config.focusCode else {
+            return nil
+        }
+        let trimmed = focusCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : focusCode
+    }
+
+    private static func runCustomFocusCode(_ focusCode: String,
+                                           _ succeed: ((Bool) -> Void)? = nil) {
+        Logger.debug("using custom focus code: \(focusCode)")
+        runShellCommand(
+            EmacsClient,
+            buildEmacsClientArgs(["--eval", focusCode])
+        ) { code, msg in
+            Logger.info("focusOnEmacs (custom) result: \(code) \(msg)")
+            if code == 0 {
+                succeed?(true)
+            } else {
+                displayError("focusOnEmacs", code, msg)
+                succeed?(false)
+            }
+        }
+    }
+
     static func focusOnEmacs(_ succeed: ((Bool) -> Void)? = nil) {
         let workspace = NSWorkspace.shared
 
@@ -114,18 +139,8 @@ class EmacsControl: NSObject {
             Logger.debug("emacs is running")
             
             if isFrontMost() {
-                if let focusCode = ConfigStore.shared.config.focusCode,
-                   !focusCode.isEmpty {
-                    Logger.debug("using custom focus code: \(focusCode)")
-                    runShellCommand(EmacsClient, buildEmacsClientArgs(["--eval", focusCode])) { code, msg in
-                        Logger.info("focusOnEmacs (custom) result: \(code) \(msg)")
-                        if code == 0 {
-                            succeed?(true)
-                        } else {
-                            displayError("focusOnEmacs", code, msg)
-                            succeed?(false)
-                        }
-                    }
+                if let focusCode = configuredFocusCode() {
+                    runCustomFocusCode(focusCode, succeed)
                     return
                 }
 
@@ -241,7 +256,11 @@ class EmacsControl: NSObject {
         let elisp = #"(if (seq-find (lambda (f) (and (frame-parameter f 'window-system) (frame-visible-p f))) (frame-list)) "t" "nil")"#
         runShellCommand(EmacsClient, buildEmacsClientArgs(["--eval", elisp])) { code, stdout, stderr in
             if code == 0 && stdout.contains("t") {
-                focusOnEmacs()
+                if let focusCode = configuredFocusCode() {
+                    runCustomFocusCode(focusCode)
+                } else {
+                    focusOnEmacs()
+                }
             } else {
                 if code != 0 {
                     Logger.error("switchToEmacs eval failed: \(stderr)")
