@@ -4,6 +4,9 @@
 - Use menu on mac status bar to control(start, restart, new window...) emacs deamon process just like systemctl does on linux.
   - Set `serverFile` in the machine-local config to use a TCP server; otherwise
     EmacsCtl uses the traditional Unix socket connection.
+- Request macOS Automation permissions for tools you run in Emacs.
+  - When EmacsCtl starts the Emacs daemon, macOS may name EmacsCtl in prompts to control other apps.
+  - Review access for each app under System Settings → Privacy & Security → Automation → EmacsCtl.
 - Activate emacs window with global shortcut.
   - When a custom elisp snippet (`focusCode`) is configured and a visible GUI frame exists, the shortcut runs it directly (e.g. to toggle between Emacs and another app); otherwise it activates Emacs.
 - Support `org-protocol` scheme so you don't need to create an applescript app to do that.
