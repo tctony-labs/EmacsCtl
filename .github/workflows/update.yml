@@ -25,7 +25,7 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     env:
       # GitHub retains artifacts from earlier attempts of the same run.
       PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
