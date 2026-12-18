@@ -4,6 +4,8 @@
 <dict>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>EmacsCtl and tools you run in Emacs can control other apps at your request.</string>
 	<key>SUFeedURL</key>
 	<string>https://tctony-labs.github.io/EmacsCtl/update.xml</string>
 	<key>CFBundleURLTypes</key>

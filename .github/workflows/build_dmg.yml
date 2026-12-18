@@ -17,6 +17,9 @@ on:
 jobs:
   build-app:
     uses: ./.github/workflows/build_app.yml
+    secrets:
+      MACOS_APPLICATION_CERT_P12: ${{ secrets.MACOS_APPLICATION_CERT_P12 }}
+      MACOS_APPLICATION_CERT_P12_PASS: ${{ secrets.MACOS_APPLICATION_CERT_P12_PASS }}
 
   build-dmg:
     needs: build-app
@@ -31,17 +34,6 @@ jobs:
 
       - name: Unzip app
         run: unzip EmacsCtl.zip
-
-      - name: Install Cert
-        uses: apple-actions/import-codesign-certs@v7
-        with:
-          p12-file-base64: ${{ secrets.MACOS_APPLICATION_CERT_P12 }}
-          p12-password: ${{ secrets.MACOS_APPLICATION_CERT_P12_PASS }}
-
-      - name: Codesign
-        run: |
-          codesign --force --options runtime --deep \
-            --sign "${{ vars.MACOS_APPLICATION_CERT_NAME }}" EmacsCtl.app
 
       - name: Set dmg filename
         run: |

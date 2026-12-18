@@ -38,14 +38,23 @@ It also acts as a URL handler for `org-protocol://` (registered via
 
 ```bash
 xcodebuild -workspace EmacsCtl.xcworkspace -scheme EmacsCtl \
-  -configuration Debug -destination 'platform=macOS' build
+  -configuration Debug -destination 'platform=macOS' MACOSX_DEPLOYMENT_TARGET=13.5 build
 ```
 
 Open `EmacsCtl.xcworkspace` in Xcode for normal development.
 
+The EmacsCtl scheme copies local archives to `/Applications/EmacsCtl.app`,
+overwriting any installed copy. Use `CI=true xcodebuild ... archive` to
+test distribution signing locally without installing the archive.
+
 ### Debug vs release identity
 
-The Debug build is distinguished from release on three axes:
+Local Debug and Release builds use Apple Development signing (team
+`NSWMLDGCEZ`) for EmacsCtl and LaunchHelper. CI archives and exports the
+app with Developer ID Application signing, including Sparkle's embedded
+executables. The DMG job packages the signed app unchanged.
+
+Debug and Release have separate identities:
 
 - **Bundle ID** `com.tctony.EmacsCtl.debug` (release: `com.tctony.EmacsCtl`)
 - **Product name** `EmacsCtl Debug` — so the `.app`, the process, and the
@@ -53,8 +62,6 @@ The Debug build is distinguished from release on three axes:
   `EmacsCtl Debug`. The Swift module name is pinned back to `EmacsCtl`
   (`PRODUCT_MODULE_NAME`) so the generated `EmacsCtl-Swift.h` still
   matches the `#import` in the Obj-C sources.
-- **Signing** Apple Development cert (team `NSWMLDGCEZ`) so Accessibility
-  permission survives rebuilds (release stays ad-hoc).
 
 Because the IDs and names differ, the Debug and release apps can run at
 the same time and would both grab the global hotkey and run

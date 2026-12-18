@@ -6,37 +6,78 @@ on:
   #     - 'push_build'
   workflow_dispatch:
   workflow_call:
+    secrets:
+      MACOS_APPLICATION_CERT_P12:
+        required: true
+      MACOS_APPLICATION_CERT_P12_PASS:
+        required: true
 
 jobs:
   build:
     runs-on: macos-latest
+    env:
+      SIGN_IDENTITY: ${{ vars.MACOS_APPLICATION_CERT_NAME }}
+      TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
 
     steps:
-      - name: Setup var
-        run: |
-          echo "BUILD_OUT_DIR=$PWD/build" >> $GITHUB_ENV
-    
-      - name: Show vars
-        run: |
-          echo "BUILD_OUT_DIR is ${{ env.BUILD_OUT_DIR }}"
-
       - name: Checkout Code
         uses: actions/checkout@v7
 
-      - name: Build the app
+      - name: Install Cert
+        uses: apple-actions/import-codesign-certs@v7
+        with:
+          p12-file-base64: ${{ secrets.MACOS_APPLICATION_CERT_P12 }}
+          p12-password: ${{ secrets.MACOS_APPLICATION_CERT_P12_PASS }}
+
+      - name: Archive the app
         run: |
-          xcodebuild -workspace EmacsCtl.xcworkspace -scheme EmacsCtl -configuration Release \
-            CONFIGURATION_BUILD_DIR="${{ env.BUILD_OUT_DIR }}"
-            
+          # Skip the scheme's local install hook even when replaying this step outside Actions.
+          CI=true xcodebuild -workspace EmacsCtl.xcworkspace -scheme EmacsCtl \
+            -configuration Release -destination 'generic/platform=macOS' \
+            -archivePath build/EmacsCtl.xcarchive \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGN_IDENTITY" DEVELOPMENT_TEAM="$TEAM_ID" \
+            ENABLE_HARDENED_RUNTIME=YES CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO \
+            MACOSX_DEPLOYMENT_TARGET=13.5 archive
+
+      - name: Export Developer ID app
+        run: |
+          # Xcode signs Sparkle's embedded executables during export.
+          options=build/ExportOptions.plist
+          plutil -create xml1 "$options"
+          plutil -insert method -string developer-id "$options"
+          plutil -insert signingStyle -string manual "$options"
+          plutil -insert teamID -string "$TEAM_ID" "$options"
+          plutil -insert signingCertificate -string "$SIGN_IDENTITY" "$options"
+          xcodebuild -exportArchive -archivePath build/EmacsCtl.xcarchive \
+            -exportPath build/export -exportOptionsPlist "$options"
+
+      - name: Verify signing and Apple Events permissions
+        shell: bash
+        run: |
+          app=build/export/EmacsCtl.app
+          codesign --verify --deep --strict --verbose=1 "$app"
+
+          # Require Developer ID Application signatures on every embedded executable.
+          requirement='anchor apple generic'
+          requirement+=' and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
+          requirement+=" and certificate leaf[subject.OU] = \"$TEAM_ID\""
+          requirement+=' and !entitlement["com.apple.security.get-task-allow"] exists'
+          find "$app" -type f -perm -100 -exec codesign --verify -R="$requirement" {} +
+
+          usage=$(plutil -extract NSAppleEventsUsageDescription raw -expect string \
+            "$app/Contents/Info.plist")
+          test -n "$usage"
+          key='com\.apple\.security\.automation\.apple-events'
+          allowed=$(codesign -d --entitlements - --xml "$app" |
+            plutil -extract "$key" raw -expect bool -)
+          test "$allowed" = true
+
       - name: Zip app
-        run: |
-          cd ${{ env.BUILD_OUT_DIR }}
-          zip -r -y EmacsCtl.zip EmacsCtl.app
-          cd -
-      
+        working-directory: build/export
+        run: zip -r -y EmacsCtl.zip EmacsCtl.app
+
       - name: Upload app
         uses: actions/upload-artifact@v7
         with:
           name: EmacsCtl.zip
-          path: ${{ env.BUILD_OUT_DIR }}/EmacsCtl.zip
-            
+          path: build/export/EmacsCtl.zip
