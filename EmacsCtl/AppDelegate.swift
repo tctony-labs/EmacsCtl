@@ -322,8 +322,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
     @objc func restoreWindowLayout(_ sender: NSMenuItem) {
         Logger.info("restore window layout")
-        let count = WindowLayoutManager.shared.restoreLayout()
-        if count == 0 {
+        WindowLayoutManager.shared.restoreLayout { count in
+            guard count == 0 else { return }
             let content = UNMutableNotificationContent()
             content.title = NSLocalizedString("restore_layout_title", comment: "")
             content.body = NSLocalizedString("restore_layout_none", comment: "")

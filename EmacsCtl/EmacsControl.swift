@@ -229,6 +229,61 @@ class EmacsControl: NSObject {
         }
     }
 
+    // Prefer the focus command's selector. Keep older and stock configurations working.
+    static let layoutFrame = """
+        (if (fboundp 'tc/visible-permanent-graphic-frame)
+            (tc/visible-permanent-graphic-frame)
+          (seq-find (lambda (f)
+                      (and (display-graphic-p f) (eq t (frame-visible-p f))
+                           (not (frame-parent f)) (not (frame-parameter f 'client))
+                           (not (frame-parameter f 'tctony-ecp-anchor))))
+                    (frame-list)))
+        """
+
+    static let readLayout = """
+        (let ((f \(layoutFrame)))
+          (when f
+            (vector (car (frame-position f)) (cdr (frame-position f))
+                    (frame-outer-width f) (frame-outer-height f))))
+        """
+
+    static func restoreFrameCode(_ saved: SavedWindowInfo, ifMoved: Bool) -> String {
+        let x = Int(saved.x.rounded())
+        let y = Int(saved.y.rounded())
+        let width = Int(saved.width.rounded())
+        let height = Int(saved.height.rounded())
+        // A negative integer alone would be relative to the right or bottom edge.
+        return """
+            (let ((f \(layoutFrame)))
+              (when f
+                (let ((pos (frame-position f)) (frame-resize-pixelwise t))
+                  (if (and \(ifMoved ? "t" : "nil")
+                           (<= (abs (- (car pos) \(x))) 10)
+                           (<= (abs (- (cdr pos) \(y))) 10))
+                      'unchanged
+                    (set-frame-size-and-position
+                     f
+                     (cons 'text-pixels
+                           (- \(width) (- (frame-outer-width f) (frame-text-width f))))
+                     (cons 'text-pixels
+                           (- \(height) (- (frame-outer-height f) (frame-text-height f))))
+                     '(+ \(x)) '(+ \(y)))
+                    'restored))))
+            """
+    }
+
+    static func evaluateLayout(_ elisp: String, completion: @escaping (String?) -> Void) {
+        runShellCommand(EmacsClient, buildEmacsClientArgs(["--eval", elisp])) {
+            code, stdout, stderr in
+            guard code == 0 else {
+                Logger.error("Emacs layout query failed: \(stderr)")
+                completion(nil)
+                return
+            }
+            completion(stdout)
+        }
+    }
+
     @objc static func switchToEmacs() {
         guard isRunning() else {
             // displayError("switchToEmacs", -1, "Emacs is not running!")
@@ -241,31 +296,30 @@ class EmacsControl: NSObject {
             return
         }
 
-        // Auto-restore layout if enabled and Emacs position is wrong
+        let manager = WindowLayoutManager.shared
         let autoRestore = ConfigStore.shared.config.autoRestoreLayout
-        Logger.info("switchToEmacs: autoRestoreLayout=\(autoRestore)")
-        if autoRestore {
-            let needs = WindowLayoutManager.shared.needsRestore()
-            Logger.info("switchToEmacs: needsRestore=\(needs)")
-            if needs {
-                Logger.info("Auto-restoring window layout before switching to Emacs")
-                WindowLayoutManager.shared.restoreLayout()
-            }
-        }
+        let cmuxMoved = autoRestore && manager.cmuxNeedsRestore()
+        let saved = autoRestore ? manager.savedEmacsWindow : nil
+        let restore = saved.map { restoreFrameCode($0, ifMoved: !cmuxMoved) } ?? "nil"
 
-        let elisp = #"(if (seq-find (lambda (f) (and (frame-parameter f 'window-system) (frame-visible-p f))) (frame-list)) "t" "nil")"#
-        runShellCommand(EmacsClient, buildEmacsClientArgs(["--eval", elisp])) { code, stdout, stderr in
-            if code == 0 && stdout.contains("t") {
-                if let focusCode = configuredFocusCode() {
-                    runCustomFocusCode(focusCode)
-                } else {
-                    focusOnEmacs()
-                }
-            } else {
-                if code != 0 {
-                    Logger.error("switchToEmacs eval failed: \(stderr)")
-                }
+        // Keep the existing window probe and the layout operation in one round trip.
+        let elisp = """
+            (or (condition-case nil \(restore) (error 'restore-failed))
+                (and (seq-some (lambda (f) (and (display-graphic-p f) (frame-visible-p f)))
+                               (frame-list))
+                     'visible))
+            """
+        evaluateLayout(elisp) { result in
+            Logger.info("switchToEmacs: layout=\(result ?? "failed"), cmuxMoved=\(cmuxMoved)")
+            if cmuxMoved || result == "restored" {
+                _ = manager.restoreOtherWindows()
+            }
+            if result == nil || result == "nil" {
                 newEmacsWindow()
+            } else if let focusCode = configuredFocusCode() {
+                runCustomFocusCode(focusCode)
+            } else {
+                focusOnEmacs()
             }
         }
     }

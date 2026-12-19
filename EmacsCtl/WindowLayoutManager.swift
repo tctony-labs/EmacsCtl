@@ -22,12 +22,56 @@ class WindowLayoutManager {
 
     static let shared = WindowLayoutManager()
 
-    func saveLayout() -> String? {
+    private func isEmacs(_ window: SavedWindowInfo) -> Bool {
+        window.bundleIdentifier == EmacsControl.EmacsBundleId
+            || (window.bundleIdentifier == nil && window.ownerName == "Emacs")
+    }
+
+    var savedEmacsWindow: SavedWindowInfo? {
+        ConfigStore.shared.savedWindowLayout?.first(where: isEmacs)
+    }
+
+    func saveLayout(completion: @escaping (String?) -> Void) {
+        guard let windows = otherWindows() else {
+            completion(NSLocalizedString("layout_save_failed_body", comment: ""))
+            return
+        }
+
+        func save(_ layout: [SavedWindowInfo]) {
+            ConfigStore.shared.savedWindowLayout = layout
+            Logger.info("Saved layout: \(layout.count) windows")
+            completion(nil)
+        }
+
+        guard EmacsControl.isRunning() else {
+            save(windows)
+            return
+        }
+        EmacsControl.evaluateLayout(EmacsControl.readLayout) { result in
+            if result == "nil" {
+                save(windows)
+                return
+            }
+            let bounds = result?.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+            let values = bounds?.split(whereSeparator: \.isWhitespace).compactMap { Double($0) }
+            guard let values, values.count == 4 else {
+                Logger.warning("Could not read Emacs frame bounds, keeping previous layout")
+                completion(NSLocalizedString("layout_save_failed_body", comment: ""))
+                return
+            }
+            let emacs = SavedWindowInfo(
+                ownerName: "Emacs", bundleIdentifier: EmacsControl.EmacsBundleId,
+                windowName: nil, x: values[0], y: values[1], width: values[2], height: values[3])
+            save([emacs] + windows)
+        }
+    }
+
+    private func otherWindows() -> [SavedWindowInfo]? {
         let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
         guard let windowList = CGWindowListCopyWindowInfo(options, kCGNullWindowID)
                 as? [[String: Any]] else {
             Logger.error("Failed to get window list")
-            return NSLocalizedString("layout_save_failed_body", comment: "")
+            return nil
         }
 
         var savedWindows: [SavedWindowInfo] = []
@@ -68,20 +112,30 @@ class WindowLayoutManager {
                 windowName: windowName,
                 x: x, y: y, width: width, height: height
             )
+            guard !isEmacs(info) else { continue }
             savedWindows.append(info)
             Logger.debug("  [\(ownerName)] bundle=\(bundleId ?? "nil") title=\(windowName ?? "nil") frame=(\(x),\(y),\(width),\(height))")
         }
 
-        ConfigStore.shared.savedWindowLayout = savedWindows
-        Logger.info("Saved layout: \(savedWindows.count) windows")
-        return nil
+        return savedWindows
     }
 
-    func restoreLayout() -> Int {
-        guard let savedWindows = ConfigStore.shared.savedWindowLayout else {
-            Logger.info("No saved layout found")
-            return 0
+    func restoreLayout(completion: @escaping (Int) -> Void) {
+        let count = restoreOtherWindows()
+        guard let saved = savedEmacsWindow, EmacsControl.isRunning() else {
+            completion(count)
+            return
         }
+        let elisp = EmacsControl.restoreFrameCode(saved, ifMoved: false)
+        EmacsControl.evaluateLayout(elisp) { result in
+            Logger.info("Manual Emacs layout restore: \(result ?? "failed")")
+            completion(count + (result == "restored" ? 1 : 0))
+        }
+    }
+
+    func restoreOtherWindows() -> Int {
+        guard let savedWindows = ConfigStore.shared.savedWindowLayout?.filter({ !isEmacs($0) }),
+              !savedWindows.isEmpty else { return 0 }
 
         // Prompt for accessibility permission if not yet granted
         let options = [kAXTrustedCheckOptionPrompt.takeRetainedValue(): true] as CFDictionary
@@ -178,59 +232,30 @@ class WindowLayoutManager {
         return ConfigStore.shared.savedWindowLayout != nil
     }
 
-    /// Check if Emacs or Cmux window position differs from saved layout (threshold: 10px).
-    func needsRestore() -> Bool {
-        guard let savedWindows = ConfigStore.shared.savedWindowLayout else {
-            Logger.debug("needsRestore: no saved layout data")
+    func cmuxNeedsRestore() -> Bool {
+        let bundleId = "com.tctony.cmux"
+        guard let saved = ConfigStore.shared.savedWindowLayout?.first(where: {
+            $0.bundleIdentifier == bundleId
+        }), let app = NSRunningApplication.runningApplications(
+            withBundleIdentifier: bundleId
+        ).first else { return false }
+
+        let element = AXUIElementCreateApplication(app.processIdentifier)
+        var windowsRef: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(
+            element, kAXWindowsAttribute as CFString, &windowsRef)
+        guard result == .success, let window = (windowsRef as? [AXUIElement])?.first else {
+            Logger.debug("Could not read cmux window: \(result.rawValue)")
             return false
         }
 
-        let trackedApps = ["org.gnu.Emacs", "com.tctony.cmux"]
-
-        for bundleId in trackedApps {
-            guard let saved = savedWindows.first(where: { $0.bundleIdentifier == bundleId }) else {
-                Logger.debug("needsRestore: no \(bundleId) entry in saved layout")
-                continue
-            }
-            Logger.debug("needsRestore: saved \(bundleId) at (\(saved.x),\(saved.y))")
-
-            let runningApps = NSWorkspace.shared.runningApplications
-            guard let app = runningApps.first(where: { $0.bundleIdentifier == bundleId }) else {
-                Logger.debug("needsRestore: \(bundleId) not running")
-                continue
-            }
-
-            let appElement = AXUIElementCreateApplication(app.processIdentifier)
-            var windowsRef: CFTypeRef?
-            let result = AXUIElementCopyAttributeValue(
-                appElement, kAXWindowsAttribute as CFString, &windowsRef)
-            guard result == .success,
-                  let windows = windowsRef as? [AXUIElement],
-                  let window = windows.first else {
-                Logger.debug("needsRestore: AX windows query failed for \(bundleId), result=\(result.rawValue)")
-                continue
-            }
-
-            var posRef: CFTypeRef?
-            AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef)
-            guard let posRef = posRef else {
-                Logger.debug("needsRestore: could not get position for \(bundleId)")
-                continue
-            }
-
-            var position = CGPoint.zero
-            AXValueGetValue(posRef as! AXValue, .cgPoint, &position)
-
-            let threshold: Double = 10
-            let dx = abs(position.x - saved.x)
-            let dy = abs(position.y - saved.y)
-            Logger.debug("needsRestore: \(bundleId) current=(\(position.x),\(position.y)) saved=(\(saved.x),\(saved.y)) dx=\(dx) dy=\(dy)")
-
-            if dx > threshold || dy > threshold {
-                return true
-            }
-        }
-        return false
+        var posRef: CFTypeRef?
+        AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &posRef)
+        guard let posRef else { return false }
+        var position = CGPoint.zero
+        guard AXValueGetValue(posRef as! AXValue, .cgPoint, &position) else { return false }
+        Logger.debug("cmux position=\(position), saved=(\(saved.x),\(saved.y))")
+        return abs(position.x - saved.x) > 10 || abs(position.y - saved.y) > 10
     }
 
     private func axSetPos(_ window: AXUIElement, _ p: CGPoint) -> AXError {

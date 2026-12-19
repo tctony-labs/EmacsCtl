@@ -187,12 +187,14 @@ class SettingWindowController: BaseWindowController {
     }
 
     @objc func saveWindowLayout(_ sender: Any?) {
-        guard let errorMsg = WindowLayoutManager.shared.saveLayout() else { return }
-        let content = UNMutableNotificationContent()
-        content.title = NSLocalizedString("layout_save_failed_title", comment: "")
-        content.body = errorMsg
-        content.sound = .default
-        displayNotification(content)
+        WindowLayoutManager.shared.saveLayout { errorMsg in
+            guard let errorMsg else { return }
+            let content = UNMutableNotificationContent()
+            content.title = NSLocalizedString("layout_save_failed_title", comment: "")
+            content.body = errorMsg
+            content.sound = .default
+            displayNotification(content)
+        }
     }
 
     @objc func autoRestoreLayoutChanged(_ sender: NSButton) {
