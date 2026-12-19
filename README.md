@@ -22,6 +22,8 @@
   - `noop` does nothing when clicked; `deeplink` opens `actionDeeplink` without evaluating or focusing Emacs.
   - Notifications sharing the same `group` replace each other instead of stacking.
 - Save and restore window layouts for multi-monitor setups.
+  - EmacsCtl saves and restores the first visible, permanent Emacs frame.
+    Temporary editor and ECP frames keep their size and position.
   - Optionally auto-restore when pressing the shortcut if windows have drifted
     (e.g. after wake from sleep).
 - Edit the JSON config file directly in Emacs from the status bar menu.
